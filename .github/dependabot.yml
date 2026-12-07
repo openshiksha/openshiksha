@@ -75,6 +75,15 @@ updates:
         update-types:
           - "minor"
           - "patch"
+    # backend/Dockerfile.backup is `FROM postgres:<major>-alpine` and must
+    # match the prod database's major (k8s/base/postgres.yaml), which this
+    # ecosystem does not watch. A postgres major here alone breaks restores
+    # (#495 moved it 15 -> 18 on its own in June 2026). Majors move only with a
+    # planned database upgrade: docs/ops/postgres-major-upgrade.md.
+    ignore:
+      - dependency-name: "postgres"
+        update-types:
+          - "version-update:semver-major"
 
   # Frontend Docker base images (node:20-alpine builder, nginx runtime)
   - package-ecosystem: "docker"

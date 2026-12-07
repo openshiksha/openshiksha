@@ -39,11 +39,11 @@ Install these before starting:
    # Should show: 9.x.x or higher
    ```
 
-3. **PostgreSQL 15+**
+3. **PostgreSQL 18** (same major as production)
    ```bash
    # Check version
    psql --version
-   # Should show: psql (PostgreSQL) 15.x
+   # Should show: psql (PostgreSQL) 18.x
    ```
 
 4. **Redis 7+**
@@ -405,7 +405,7 @@ version: '3.8'
 
 services:
   postgres:
-    image: postgres:15
+    image: postgres:18-alpine
     environment:
       POSTGRES_DB: openshiksha_dev
       POSTGRES_USER: openshiksha
@@ -413,7 +413,7 @@ services:
     ports:
       - "5432:5432"
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - postgres18_data:/var/lib/postgresql
 
   redis:
     image: redis:7
@@ -458,7 +458,7 @@ services:
       - VITE_API_BASE_URL=http://localhost:8000/api/v1
 
 volumes:
-  postgres_data:
+  postgres18_data:
 ```
 
 **Start everything:**

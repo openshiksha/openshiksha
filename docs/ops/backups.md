@@ -27,12 +27,18 @@ byte-for-byte unchanged and run no backup; no secret is committed.
 | [`scripts/backup/pg_backup.sh`](../../scripts/backup/pg_backup.sh) | `pg_dump \| gzip` → S3 upload via `mc` → retention prune. **Local mode** when `S3_ENDPOINT=""` (keeps the dump on disk, no upload). |
 | [`scripts/backup/pg_restore.sh`](../../scripts/backup/pg_restore.sh) | Download latest/named (or `LOCAL_FILE`) → `pg_restore --clean --if-exists`. **Refuses without `CONFIRM=1`.** |
 | [`scripts/backup/drill.sh`](../../scripts/backup/drill.sh) | Local, tested backup→restore round-trip asserting row-count parity. |
-| [`backend/Dockerfile.backup`](../../backend/Dockerfile.backup) | `FROM postgres:15-alpine` (version-matched `pg_dump`) + pinned static `mc`. Published by CI as `ghcr.io/openshiksha/openshiksha-backup`. |
+| [`backend/Dockerfile.backup`](../../backend/Dockerfile.backup) | `FROM postgres:18-alpine` (version-matched `pg_dump`) + pinned static `mc`. Published by CI as `ghcr.io/openshiksha/openshiksha-backup`. |
 | [`k8s/overlays/prod/backup-cronjob.yaml`](../../k8s/overlays/prod/backup-cronjob.yaml) | The nightly prod `CronJob` (prod overlay only). |
 
-> **Why `postgres:15-alpine`?** `pg_dump` refuses to dump a server whose major
-> version is newer than the client. Pinning the image to the prod server's major
-> guarantees a working dump. Bump both together on a Postgres major upgrade.
+> **Why the same major as prod (`postgres:18-alpine`)?** Mismatches break in both
+> directions. An *older* client than the server can't dump it at all; a *newer*
+> one dumps fine but its `pg_restore` errors on the older server (a 17+ client
+> sends `SET transaction_timeout`, which 15 rejects: the data restores, but the
+> run exits 1 and looks failed). So the image always tracks the prod server's
+> major. Dependabot ignores postgres majors for this image, and
+> `test_postgres_version_parity` fails CI if `k8s/base/postgres.yaml`, this image
+> and `docker-compose.yml` ever disagree. A major upgrade of prod is a data
+> migration: [`postgres-major-upgrade.md`](postgres-major-upgrade.md).
 
 ## Secrets
 

@@ -1,7 +1,7 @@
 services:
   # PostgreSQL Database
   postgres:
-    image: postgres:15-alpine
+    image: postgres:18-alpine # major must match k8s/base/postgres.yaml
     container_name: openshiksha-postgres
     environment:
       POSTGRES_DB: openshiksha_dev
@@ -11,7 +11,11 @@ services:
     ports:
       - "5432:5432"
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      # Postgres 18 keeps data under /var/lib/postgresql/18/docker and refuses an
+      # old-style mount at /var/lib/postgresql/data, so 18 gets its own volume.
+      # The old 15 volume (postgres_data) is left untouched; reseed with
+      # `manage.py seed_demo_data`, or remove it with `docker volume rm`.
+      - postgres18_data:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U openshiksha"]
       interval: 10s
@@ -140,7 +144,7 @@ services:
       - openshiksha-network
 
 volumes:
-  postgres_data:
+  postgres18_data:
     driver: local
   redis_data:
     driver: local

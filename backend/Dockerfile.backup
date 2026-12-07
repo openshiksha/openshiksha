@@ -1,8 +1,14 @@
 # OpenShiksha Postgres backup image (Production Observability Batch 3, BAK-1).
 #
-# Based on postgres:15-alpine so `pg_dump`/`pg_restore`/`psql` match the EXACT
-# major version of the prod server (a pg_dump OLDER than the server refuses to
-# run — a generic awscli image would not give us a version-matched dump tool).
+# Based on postgres:<prod major>-alpine so `pg_dump`/`pg_restore`/`psql` match the
+# EXACT major version of the prod server, which k8s/base/postgres.yaml defines.
+# Mismatches break both ways: a pg_dump OLDER than the server refuses to run,
+# and a pg_restore NEWER than the server errors on it (17+ sends
+# `SET transaction_timeout`, unknown to 15). A generic awscli image would not
+# give us a version-matched dump tool. Dependabot ignores postgres majors for
+# this file, and test_postgres_version_parity fails CI on any mismatch, so the
+# FROM line only moves as part of a planned prod upgrade
+# (docs/ops/postgres-major-upgrade.md).
 #
 # Adds the static `mc` (MinIO client) binary for S3-compatible upload — one
 # static binary, far lighter than installing aws-cli into alpine.

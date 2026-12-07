@@ -29,7 +29,11 @@ spec:
     spec:
       containers:
         - name: postgres
-          image: postgres:15-alpine
+          # Major version must match backend/Dockerfile.backup and docker-compose.yml
+          # (test_postgres_version_parity enforces it). A major upgrade is a data
+          # migration, NOT a tag bump: a new major refuses to start on the old
+          # major's data directory. Follow docs/ops/postgres-major-upgrade.md.
+          image: postgres:18-alpine
           ports:
             - containerPort: 5432
               name: postgres
@@ -51,8 +55,13 @@ spec:
                   key: POSTGRES_PASSWORD
             # pg_dump / psql default DB path lives off PGDATA; override so the
             # PVC mount point isn't fought over by initdb's lost+found check.
+            # One subdirectory per major (pgdata = 15, pgdata18 = 18): the old
+            # major's files stay untouched beside the new ones, so rolling back
+            # is pointing image + PGDATA back. Setting PGDATA explicitly also keeps
+            # postgres:18's new default layout (/var/lib/postgresql/18/docker)
+            # and its old-volume check out of play on this PVC.
             - name: PGDATA
-              value: /var/lib/postgresql/data/pgdata
+              value: /var/lib/postgresql/data/pgdata18
           volumeMounts:
             - name: data
               mountPath: /var/lib/postgresql/data

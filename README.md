@@ -73,7 +73,7 @@ flowchart TD
 | ------------ | -------------------------------------------------------------------- |
 | **Backend**  | Django 6 · Python 3.12 · Django REST Framework · Daphne (ASGI/WebSockets) |
 | **Frontend** | React 18 · TypeScript · Vite · Tailwind                              |
-| **Data**     | PostgreSQL 15 · Redis 7                                              |
+| **Data**     | PostgreSQL 18 · Redis 7                                              |
 | **Async**    | Celery (worker + beat)                                               |
 | **AI**       | Google Gemini / Anthropic Claude (pluggable, with Ollama fallback)  |
 | **Infra**    | Docker · Kubernetes (k3s) · kustomize · Traefik · cert-manager      |

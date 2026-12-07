@@ -64,6 +64,31 @@ def _scrub(event, _hint):
     return event
 
 
+# sentry-sdk 3 removed ``send_default_pii`` (passing it now raises ``TypeError:
+# Unknown option``, and ``init_sentry`` runs at settings import) and replaced it
+# with ``data_collection``, whose defaults collect *more*: user identity, HTTP
+# bodies, gen-AI content, more headers and cookies. Everything below is the SDK
+# migration guide's configuration for matching ``send_default_pii=False``, plus
+# ``stack_frame_variables`` in denylist mode: 3.0 also stopped scrubbing local
+# variables by default, and the LLM provider functions in ``apps/ai/llm_client``
+# hold the provider API key in a local named ``api_key``. Without the denylist,
+# an exception raised inside one of them ships the key to Sentry.
+_PII_DENYLIST = ["forwarded", "-ip", "remote-", "via", "-user"]
+SENTRY_DATA_COLLECTION = {
+    "user_info": False,
+    "http_bodies": [],
+    "graphql": {"document": False, "variables": False},
+    "gen_ai": {"inputs": False, "outputs": False},
+    "mcp": {"inputs": False, "outputs": False},
+    "database_query_data": False,
+    "queues": False,
+    "http_headers": {"request": {"mode": "denylist", "terms": _PII_DENYLIST}},
+    "cookies": {"mode": "denylist", "terms": _PII_DENYLIST},
+    "url_query_params": {"mode": "denylist", "terms": _PII_DENYLIST},
+    "stack_frame_variables": {"mode": "denylist"},
+}
+
+
 def init_sentry():
     """Initialise Sentry iff ``SENTRY_DSN`` is set. Returns ``True`` if initialised.
 
@@ -88,7 +113,7 @@ def init_sentry():
         dsn=dsn,
         integrations=[DjangoIntegration(), CeleryIntegration(), RedisIntegration()],
         traces_sample_rate=float(os.getenv("SENTRY_TRACES_SAMPLE_RATE", "0")),
-        send_default_pii=False,
+        data_collection=SENTRY_DATA_COLLECTION,
         environment=os.getenv("ENVIRONMENT", "production"),
         release=os.getenv("GIT_SHA") or None,
         before_send=_scrub,

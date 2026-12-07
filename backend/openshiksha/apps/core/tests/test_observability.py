@@ -24,7 +24,13 @@ class TestInitSentry:
         monkeypatch.setattr(sentry_sdk, "init", fake_init)
         assert observability.init_sentry() is True
         # Gated config the prod posture depends on.
-        assert captured["send_default_pii"] is False
+        # sentry-sdk 3 removed send_default_pii; data_collection carries the posture.
+        assert "send_default_pii" not in captured
+        dc = captured["data_collection"]
+        assert dc["user_info"] is False
+        assert dc["http_bodies"] == []
+        assert dc["gen_ai"] == {"inputs": False, "outputs": False}
+        assert dc["stack_frame_variables"] == {"mode": "denylist"}  # keeps API keys out of frames
         assert captured["before_send"] is observability._scrub
         assert len(captured["integrations"]) == 3
 

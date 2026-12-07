@@ -48,7 +48,24 @@ same Postgres images and client flags as the scripts:
 
 ## Steps
 
-Run on the droplet (`ssh openshiksha`).
+**Automated:** [`scripts/ops/pg-major-upgrade.sh`](../../scripts/ops/pg-major-upgrade.sh)
+runs steps 1–7 below on the droplet. `preflight` is read-only and stops on any
+blocker: wrong current version, an existing `pgdata18`, too little disk, a
+backup in progress, or the site already unhealthy. `CONFIRM=1 … upgrade` pulls
+the new image before any downtime, then runs the steps and verifies each one.
+On any failure it switches back to the old major on its untouched data and
+restarts the app. `status` and `CONFIRM=1 … rollback` cover afterwards. Every
+path was exercised against a mock cluster: success, failure in each phase, each
+blocker and a re-run. Each ended with the app running and backups resumed.
+
+```bash
+scp scripts/ops/pg-major-upgrade.sh openshiksha:pg-upgrade/   # or pipe it over ssh
+ssh openshiksha 'bash pg-upgrade/pg-major-upgrade.sh preflight'
+ssh openshiksha 'CONFIRM=1 bash pg-upgrade/pg-major-upgrade.sh upgrade'
+```
+
+The manual steps, which the script follows, run on the droplet
+(`ssh openshiksha`).
 
 ```bash
 NS=openshiksha-prod

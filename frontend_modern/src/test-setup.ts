@@ -1,4 +1,4 @@
-import '@testing-library/jest-dom';
+import '@testing-library/jest-dom/vitest';
 
 // PERF-04: production builds dynamic-import KaTeX from `<RichContent>` only
 // when the text contains math. Tests assume the sync renderer is ready, so we

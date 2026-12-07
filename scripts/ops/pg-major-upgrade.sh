@@ -25,6 +25,7 @@ WORK="${WORK:-$HOME/pg-upgrade}"
 SITE="${SITE:-https://openshiksha.org/healthz/}"
 DUMP_ON_PVC="/var/lib/postgresql/data/pre-upgrade-${FROM_MAJOR}.dump"
 CLIENT_POD="pg-upgrade-client"
+CLIENT_DUMP="/dump/pre-upgrade.dump"
 
 mkdir -p "$WORK"
 if [ -n "${KUBECTL:-}" ]; then read -r -a K <<<"$KUBECTL"
@@ -122,6 +123,10 @@ spec:
         - name: PGPASSWORD
           valueFrom:
             secretKeyRef: {name: openshiksha-secrets, key: POSTGRES_PASSWORD}
+      volumeMounts:
+        - {name: dump, mountPath: /dump}
+  volumes:
+    - {name: dump, emptyDir: {}}
 EOF
   k wait --for=condition=Ready "pod/$CLIENT_POD" --timeout=300s >/dev/null
 }
@@ -146,7 +151,19 @@ cmd_preflight() {
   if [ "$major" = "$TO_MAJOR" ] && [ "$img" = "$TO_IMAGE" ]; then log "already on $TO_MAJOR - nothing to do"; ALREADY=1; return 0; fi
   [ "$img" = "$FROM_IMAGE" ] && [ "$pgd" = "$FROM_PGDATA" ] && [ "$major" = "$FROM_MAJOR" ] \
     || { log "BLOCKER: expected $FROM_IMAGE on $FROM_PGDATA (major $FROM_MAJOR)"; blockers=$((blockers + 1)); }
-  if k exec postgres-0 -- test -e "$TO_PGDATA/PG_VERSION"; then log "BLOCKER: $TO_PGDATA already holds a cluster"; blockers=$((blockers + 1)); fi
+  # A cluster of the target major already in TO_PGDATA was left by an earlier
+  # attempt that rolled back: reuse it (pg_restore --clean replaces its
+  # contents, and the row-count check still guards the result) rather than
+  # deleting anything beside the live data. Any other version is a blocker.
+  local leftover
+  leftover="$(k exec postgres-0 -- cat "$TO_PGDATA/PG_VERSION" 2>/dev/null || true)"
+  if [ -n "$leftover" ]; then
+    if [ "$leftover" = "$TO_MAJOR" ]; then
+      log "note: $TO_PGDATA holds a Postgres $TO_MAJOR cluster from an earlier attempt; it will be reused"
+    else
+      log "BLOCKER: $TO_PGDATA holds a Postgres $leftover cluster"; blockers=$((blockers + 1))
+    fi
+  fi
 
   size_b="$(sql 'select pg_database_size(current_database())')"
   free_kb="$(k exec postgres-0 -- df -Pk /var/lib/postgresql/data | awk 'NR==2 {print $4}')"
@@ -210,11 +227,24 @@ cmd_upgrade() {
   suspend_backups
   scale_down
 
+  # Nothing is ever streamed INTO the cluster through `kubectl exec -i`: on
+  # this k3s it hung on one call and silently truncated a 620 KB file to 160 KB
+  # on another (first attempt, 2026-12-07). The dump is written inside the
+  # client pod, restored from there over the database connection, and only
+  # streamed OUT (stdout), with an md5 check.
   log "== step 2: copies of the data + row counts"
   sql "$COUNTS_SQL" > "$WORK/counts-before.txt"
-  k exec "$CLIENT_POD" -- pg_dump -h postgres -U "$U" -d "$DB" --format=custom --no-owner --no-privileges > "$WORK/pre-upgrade.dump"
-  [ -s "$WORK/pre-upgrade.dump" ] || fail "dump is empty"
-  log "dump: $(du -h "$WORK/pre-upgrade.dump" | cut -f1), $(k exec -i "$CLIENT_POD" -- pg_restore --list < "$WORK/pre-upgrade.dump" | grep -vc '^;') TOC entries"
+  k exec "$CLIENT_POD" -- pg_dump -h postgres -U "$U" -d "$DB" --format=custom --no-owner --no-privileges -f "$CLIENT_DUMP"
+  local entries pod_md5 local_md5
+  entries="$(k exec "$CLIENT_POD" -- pg_restore --list "$CLIENT_DUMP" | grep -vc '^;' || true)"
+  [ "${entries:-0}" -gt 0 ] || fail "dump has no TOC entries"
+  k exec "$CLIENT_POD" -- cat "$CLIENT_DUMP" > "$WORK/pre-upgrade.dump"
+  pod_md5="$(k exec "$CLIENT_POD" -- md5sum "$CLIENT_DUMP" | cut -d' ' -f1)"
+  local_md5="$(md5sum "$WORK/pre-upgrade.dump" | cut -d' ' -f1)"
+  [ "$pod_md5" = "$local_md5" ] || fail "copy of the dump on this droplet does not match (md5 $local_md5 vs $pod_md5)"
+  log "dump (pg_dump $TO_MAJOR): $(du -h "$WORK/pre-upgrade.dump" | cut -f1), $entries TOC entries, copy on this droplet verified (md5 ${local_md5:0:12})"
+  k exec postgres-0 -- pg_dump -U "$U" -d "$DB" --format=custom --no-owner --no-privileges -f "$DUMP_ON_PVC"
+  log "second copy written by the database pod itself: $DUMP_ON_PVC"
   run_backup_job "pg-pre-upgrade"
 
   log "== step 3: switch to $TO_IMAGE on a fresh $TO_PGDATA"
@@ -223,10 +253,8 @@ cmd_upgrade() {
   [ "$(server_major)" = "$TO_MAJOR" ] || fail "server is not on $TO_MAJOR after the switch"
   log "now running: $(sql 'show server_version')"
 
-  log "== step 4: restore"
-  k exec -i postgres-0 -- sh -c "cat > '$DUMP_ON_PVC'" < "$WORK/pre-upgrade.dump"
-  [ "$(k exec postgres-0 -- stat -c %s "$DUMP_ON_PVC")" = "$(stat -c %s "$WORK/pre-upgrade.dump")" ] || fail "dump copy onto the PVC is incomplete"
-  k exec postgres-0 -- pg_restore --clean --if-exists --no-owner -U "$U" -d "$DB" "$DUMP_ON_PVC" 2> "$WORK/restore.err" \
+  log "== step 4: restore (pg_restore $TO_MAJOR from the client pod, over the database connection)"
+  k exec "$CLIENT_POD" -- pg_restore -h postgres -U "$U" -d "$DB" --clean --if-exists --no-owner "$CLIENT_DUMP" 2> "$WORK/restore.err" \
     || { cat "$WORK/restore.err"; fail "pg_restore reported errors"; }
   log "pg_restore: exit 0"
 

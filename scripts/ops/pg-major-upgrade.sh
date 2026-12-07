@@ -96,7 +96,13 @@ scale_up() {
 
 suspend_backups() { k patch cronjob postgres-backup -p '{"spec":{"suspend":true}}' >/dev/null; log "nightly backup suspended"; }
 resume_backups() { k patch cronjob postgres-backup -p '{"spec":{"suspend":false}}' >/dev/null; log "nightly backup resumed"; }
-active_backup_jobs() { k get jobs -o jsonpath='{range .items[?(@.status.active)]}{.metadata.name}{"\n"}{end}' | grep -c . || true; }
+# A backup that is actually dumping right now: a Running pod of a backup job.
+# (Counting active Jobs is not enough: a Job whose pod never started, e.g. one
+# stuck in ImagePullBackOff, stays "active" forever without touching the DB.)
+active_backup_jobs() {
+  k get pods --field-selector=status.phase=Running -o jsonpath='{range .items[*]}{.metadata.labels.job-name}{"\n"}{end}' \
+    | grep -cE '^(postgres-backup|pg-pre-upgrade|pg-post-upgrade)' || true
+}
 s3_configured() { [ "$(k get secret openshiksha-secrets -o jsonpath='{.data.S3_ENDPOINT}' | wc -c)" -gt 0 ]; }
 
 start_client_pod() {
